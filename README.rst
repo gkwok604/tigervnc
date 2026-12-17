@@ -1,3 +1,23 @@
+About this fork
+===============
+
+This is an unofficial fork of `TigerVNC <https://github.com/TigerVNC/tigervnc>`_.
+**The sole purpose of this fork is to add client-side scaling to the viewer.**
+
+The remote desktop is scaled to fit the local window, keeping its aspect ratio,
+instead of needing scroll bars or having to change the resolution on the server.
+
+Scaling is on by default. It can be turned off under "Display" in the options
+dialog, from the context menu (Ctrl+Alt+M), or with ``-ScaleToWindow=0``. The
+remote desktop only follows the size of the window (``-RemoteResize``) when
+scaling is turned off.
+
+The scaling code was written by an LLM. It has only been built and tested on
+Windows; the Linux/X11 and macOS versions have not been compiled.
+
+Please report problems with scaling to this fork, not to the TigerVNC project.
+
+
 About TigerVNC
 ==============
 
