@@ -85,7 +85,7 @@ static std::set<DesktopWindow *> instances;
 
 DesktopWindow::DesktopWindow(int w, int h, CConn* cc_)
   : Fl_Window(w, h), cc(cc_), offscreen(nullptr),
-    firstUpdate(true),
+    scaling(scaleToWindow), firstUpdate(true),
     delayedFullscreen(false), sentDesktopSize(false),
     pendingRemoteResize(false), lastResize({0, 0}),
     keyboardGrabbed(false), mouseGrabbed(false), regrabOnFocus(false),
@@ -353,7 +353,8 @@ void DesktopWindow::resizeFramebuffer(int new_w, int new_h)
 {
   bool maximized;
 
-  if ((new_w == viewport->w()) && (new_h == viewport->h()))
+  if ((new_w == viewport->framebufferWidth()) &&
+      (new_h == viewport->framebufferHeight()))
     return;
 
   maximized = false;
@@ -371,16 +372,36 @@ void DesktopWindow::resizeFramebuffer(int new_w, int new_h)
 
   // If we're letting the viewport match the window perfectly, then
   // keep things that way for the new size, otherwise just keep things
-  // like they are.
-  if (!fullscreen_active() && !maximized && !pendingRemoteResize &&
+  // like they are. When scaling, it is instead the viewport that always
+  // adapts to the window.
+  if (!scaling &&
+      !fullscreen_active() && !maximized && !pendingRemoteResize &&
       !Fl::has_timeout(handleResizeTimeout, this)) {
     if ((w() == viewport->w()) && (h() == viewport->h()))
       size(new_w, new_h);
   }
 
-  viewport->size(new_w, new_h);
+  viewport->resizeFramebuffer(new_w, new_h);
 
   repositionWidgets();
+
+  // The viewport might have the same size as before if we are scaling,
+  // but everything still needs to be redrawn
+  damage(FL_DAMAGE_SCROLL);
+}
+
+
+void DesktopWindow::updateScaling()
+{
+  if (scaling == scaleToWindow)
+    return;
+
+  scaling = scaleToWindow;
+
+  repositionWidgets();
+
+  // Resizing of the remote session is suspended whilst scaling
+  remoteResize();
 }
 
 
@@ -400,12 +421,17 @@ void DesktopWindow::setCursor()
 }
 
 
-void DesktopWindow::setCursorPos(const core::Point& pos)
+void DesktopWindow::setCursorPos(const core::Point& remotePos)
 {
+  core::Point pos;
+
   if (!mouseGrabbed) {
     // Do nothing if we do not have the mouse captured.
     return;
   }
+
+  pos = viewport->fromFramebuffer(remotePos);
+
 #if defined(WIN32)
   SetCursorPos(pos.x + x_root() + viewport->x(),
                pos.y + y_root() + viewport->y());
@@ -1284,6 +1310,11 @@ void DesktopWindow::remoteResize()
   if (!cc->server.supportsSetDesktopSize)
     return;
 
+  // We adapt to the server when scaling, not the other way around. But
+  // still respect an explicitly requested size.
+  if (scaling && (sentDesktopSize || (strcmp(desktopSize, "") == 0)))
+    return;
+
   // Don't pester the server with a resize until we have our final size
   // FIXME: Some window managers (e.g. mutter) will do multiple resizes
   //        every time we enter or leave full screen, which we'd also
@@ -1476,6 +1507,26 @@ void DesktopWindow::remoteResize()
 void DesktopWindow::repositionWidgets()
 {
   int new_x, new_y;
+  int new_w, new_h;
+
+  // Viewport size
+
+  new_w = viewport->framebufferWidth();
+  new_h = viewport->framebufferHeight();
+
+  if (scaling && (new_w > 0) && (new_h > 0)) {
+    double scale;
+
+    // Make it as large as possible, but retain the aspect ratio
+    scale = std::min((double)w() / new_w, (double)h() / new_h);
+    new_w = std::max(1, (int)(new_w * scale + 0.5));
+    new_h = std::max(1, (int)(new_h * scale + 0.5));
+  }
+
+  if ((new_w != viewport->w()) || (new_h != viewport->h())) {
+    viewport->size(new_w, new_h);
+    damage(FL_DAMAGE_SCROLL);
+  }
 
   // Viewport position
 
@@ -1575,6 +1626,8 @@ void DesktopWindow::handleOptions(void *data)
     self->fullscreen_on();
   else if (!fullScreen && self->fullscreen_active())
     self->fullscreen_off();
+
+  self->updateScaling();
 }
 
 void DesktopWindow::handleFullscreenTimeout(void *data)

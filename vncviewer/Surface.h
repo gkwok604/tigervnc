@@ -46,6 +46,15 @@ public:
   void draw(Surface* dst, int src_x, int src_y, int dst_x, int dst_y,
             int dst_w, int dst_h);
 
+  // Draws part of the surface as it would look if the entire surface was
+  // first scaled to scaled_w x scaled_h. The source coordinates are
+  // relative to that scaled version.
+  void drawScaled(int scaled_w, int scaled_h, int src_x, int src_y,
+                  int dst_x, int dst_y, int dst_w, int dst_h);
+  void drawScaled(Surface* dst, int scaled_w, int scaled_h,
+                  int src_x, int src_y, int dst_x, int dst_y,
+                  int dst_w, int dst_h);
+
   void blend(int src_x, int src_y, int dst_x, int dst_y,
              int dst_w, int dst_h, int a=255);
   void blend(Surface* dst, int src_x, int src_y, int dst_x, int dst_y,

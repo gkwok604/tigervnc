@@ -306,6 +306,13 @@ Dynamically resize the remote desktop size as the size of the local client
 window changes. Note that this may not work with all VNC servers.
 .
 .TP
+.B \-ScaleToWindow
+Scale the remote session to fit the size of the local client window, whilst
+retaining its aspect ratio. The size of the remote session will not follow the
+size of the window when this is active, i.e. \fB-RemoteResize\fP is ignored.
+It can be combined with \fB-DesktopSize\fP. Default is off.
+.
+.TP
 .B \-SecurityTypes \fIsec-types\fP
 Specify which security schemes to attempt to use when authenticating with
 the server.  Valid values are a comma separated list of \fBNone\fP,

@@ -22,6 +22,10 @@
 
 #include <assert.h>
 
+#include <stdexcept>
+
+#include <pixman.h>
+
 #include <FL/Fl_RGB_Image.H>
 #include <FL/x.H>
 
@@ -94,6 +98,79 @@ void Surface::draw(Surface* dst, int src_x, int src_y,
   fl_gc = origdc;
 
   DeleteDC(dstdc);
+}
+
+void Surface::drawScaled(int scaled_w, int scaled_h,
+                         int src_x, int src_y, int dst_x, int dst_y,
+                         int dst_w, int dst_h)
+{
+  Surface scaled(dst_w, dst_h);
+
+  drawScaled(&scaled, scaled_w, scaled_h, src_x, src_y,
+             0, 0, dst_w, dst_h);
+  scaled.draw(0, 0, dst_x, dst_y, dst_w, dst_h);
+}
+
+void Surface::drawScaled(Surface* dst, int scaled_w, int scaled_h,
+                         int src_x, int src_y, int dst_x, int dst_y,
+                         int dst_w, int dst_h)
+{
+  // GDI's own scaling is either ugly or cannot consistently redraw just
+  // a part of the image, so let pixman work directly on the bitmaps
+
+  pixman_image_t *srcimg, *dstimg;
+  pixman_fixed_t scale_x, scale_y;
+  pixman_transform_t transform;
+
+  scale_x = pixman_double_to_fixed((double)width() / scaled_w);
+  scale_y = pixman_double_to_fixed((double)height() / scaled_h);
+
+  // Make sure GDI isn't still working on the bitmaps
+  GdiFlush();
+
+  srcimg = pixman_image_create_bits(PIXMAN_x8r8g8b8, width(), height(),
+                                    (uint32_t*)data, width() * 4);
+  if (srcimg == nullptr)
+    throw std::runtime_error("pixman_image_create_bits");
+  dstimg = pixman_image_create_bits(PIXMAN_x8r8g8b8,
+                                    dst->width(), dst->height(),
+                                    (uint32_t*)dst->data,
+                                    dst->width() * 4);
+  if (dstimg == nullptr) {
+    pixman_image_unref(srcimg);
+    throw std::runtime_error("pixman_image_create_bits");
+  }
+
+  pixman_transform_init_scale(&transform, scale_x, scale_y);
+  pixman_image_set_transform(srcimg, &transform);
+  pixman_image_set_repeat(srcimg, PIXMAN_REPEAT_PAD);
+
+  pixman_image_set_filter(srcimg, PIXMAN_FILTER_BILINEAR, nullptr, 0);
+
+  // Bilinear only considers 2x2 pixels, so we need something slower to
+  // avoid losing details once we shrink things more than that
+  if ((scale_x > pixman_int_to_fixed(2)) ||
+      (scale_y > pixman_int_to_fixed(2))) {
+    pixman_fixed_t *params;
+    int n_params;
+
+    params = pixman_filter_create_separable_convolution(
+      &n_params, scale_x, scale_y,
+      PIXMAN_KERNEL_BOX, PIXMAN_KERNEL_BOX,
+      PIXMAN_KERNEL_BOX, PIXMAN_KERNEL_BOX, 4, 4);
+    if (params != nullptr) {
+      pixman_image_set_filter(srcimg, PIXMAN_FILTER_SEPARABLE_CONVOLUTION,
+                              params, n_params);
+      free(params);
+    }
+  }
+
+  pixman_image_composite32(PIXMAN_OP_SRC, srcimg, nullptr, dstimg,
+                           src_x, src_y, 0, 0, dst_x, dst_y,
+                           dst_w, dst_h);
+
+  pixman_image_unref(srcimg);
+  pixman_image_unref(dstimg);
 }
 
 void Surface::blend(int /*src_x*/, int /*src_y*/,

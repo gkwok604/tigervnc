@@ -191,6 +191,11 @@ core::BoolParameter
                _("Dynamically resize the remote desktop size as the "
                  "size of the local client window changes"),
                true);
+core::BoolParameter
+  scaleToWindow("ScaleToWindow",
+                _("Scale the remote session to fit the local window, "
+                  "instead of resizing it on the server"),
+                false);
 
 core::BoolParameter
   viewOnly("ViewOnly",
@@ -291,6 +296,7 @@ static core::Parameter* parameterArray[] = {
   &fullScreen,
   &fullScreenMode,
   &fullScreenSelectedMonitors,
+  &scaleToWindow,
   /* Input */
   &viewOnly,
   &emulateMiddleButton,

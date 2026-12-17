@@ -79,6 +79,9 @@ public:
 
   void fullscreen_on();
 
+  // Apply any change to the scaling setting
+  void updateScaling();
+
   // Grab keyboard events from desktop environment
   void grabKeyboard();
   void ungrabKeyboard();
@@ -134,6 +137,8 @@ private:
 
   std::list<Overlay> overlays;
   std::map<std::string, time_t> overlayTimes;
+
+  bool scaling;
 
   bool firstUpdate;
   bool delayedFullscreen;

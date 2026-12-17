@@ -22,6 +22,7 @@
 #endif
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -81,7 +82,7 @@ static core::LogWriter vlog("Viewport");
 
 // Menu constants
 
-enum { ID_DISCONNECT, ID_FULLSCREEN, ID_MINIMIZE, ID_RESIZE,
+enum { ID_DISCONNECT, ID_FULLSCREEN, ID_MINIMIZE, ID_RESIZE, ID_SCALE,
        ID_CTRL, ID_ALT, ID_CTRLALTDEL,
        ID_REFRESH, ID_OPTIONS, ID_INFO, ID_ABOUT };
 
@@ -182,7 +183,82 @@ void Viewport::updateWindow()
   core::Rect r;
 
   r = frameBuffer->getDamage();
+  if (r.is_empty())
+    return;
+
+  if (isScaled()) {
+    double scaleX, scaleY;
+
+    scaleX = (double)w() / frameBuffer->width();
+    scaleY = (double)h() / frameBuffer->height();
+
+    // The filtering means that each pixel also affects its neighbours,
+    // so we need to include a margin on all sides
+    r.tl.x = floor((r.tl.x - 1) * scaleX) - 1;
+    r.tl.y = floor((r.tl.y - 1) * scaleY) - 1;
+    r.br.x = ceil((r.br.x + 1) * scaleX) + 1;
+    r.br.y = ceil((r.br.y + 1) * scaleY) + 1;
+
+    r = r.intersect({0, 0, w(), h()});
+  }
+
   damage(FL_DAMAGE_USER1, r.tl.x + x(), r.tl.y + y(), r.width(), r.height());
+}
+
+
+void Viewport::resizeFramebuffer(int new_w, int new_h)
+{
+  if ((new_w == frameBuffer->width()) && (new_h == frameBuffer->height()))
+    return;
+
+  vlog.debug("Resizing framebuffer from %dx%d to %dx%d",
+             frameBuffer->width(), frameBuffer->height(), new_w, new_h);
+
+  frameBuffer = new PlatformPixelBuffer(new_w, new_h);
+  assert(frameBuffer);
+  cc->setFramebuffer(frameBuffer);
+}
+
+
+int Viewport::framebufferWidth() const
+{
+  return frameBuffer->width();
+}
+
+
+int Viewport::framebufferHeight() const
+{
+  return frameBuffer->height();
+}
+
+
+bool Viewport::isScaled() const
+{
+  return (w() != frameBuffer->width()) || (h() != frameBuffer->height());
+}
+
+
+// Map the first and last pixels to each other, so that the edges of the
+// remote session can always be reached, even when it is scaled down
+static int scaleCoord(int pos, int from, int to)
+{
+  if ((from == to) || (from <= 1))
+    return pos;
+  return lround((double)pos * (to - 1) / (from - 1));
+}
+
+
+core::Point Viewport::toFramebuffer(const core::Point& pos) const
+{
+  return {scaleCoord(pos.x, w(), frameBuffer->width()),
+          scaleCoord(pos.y, h(), frameBuffer->height())};
+}
+
+
+core::Point Viewport::fromFramebuffer(const core::Point& pos) const
+{
+  return {scaleCoord(pos.x, frameBuffer->width(), w()),
+          scaleCoord(pos.y, frameBuffer->height(), h())};
 }
 
 static const char * dotcursor_xpm[] = {
@@ -386,7 +462,10 @@ void Viewport::draw(Surface* dst)
   if ((W == 0) || (H == 0))
     return;
 
-  frameBuffer->draw(dst, X - x(), Y - y(), X, Y, W, H);
+  if (isScaled())
+    frameBuffer->drawScaled(dst, w(), h(), X - x(), Y - y(), X, Y, W, H);
+  else
+    frameBuffer->draw(dst, X - x(), Y - y(), X, Y, W, H);
 }
 
 
@@ -399,22 +478,10 @@ void Viewport::draw()
   if ((W == 0) || (H == 0))
     return;
 
-  frameBuffer->draw(X - x(), Y - y(), X, Y, W, H);
-}
-
-
-void Viewport::resize(int x, int y, int w, int h)
-{
-  if ((w != frameBuffer->width()) || (h != frameBuffer->height())) {
-    vlog.debug("Resizing framebuffer from %dx%d to %dx%d",
-               frameBuffer->width(), frameBuffer->height(), w, h);
-
-    frameBuffer = new PlatformPixelBuffer(w, h);
-    assert(frameBuffer);
-    cc->setFramebuffer(frameBuffer);
-  }
-
-  Fl_Widget::resize(x, y, w, h);
+  if (isScaled())
+    frameBuffer->drawScaled(w(), h(), X - x(), Y - y(), X, Y, W, H);
+  else
+    frameBuffer->draw(X - x(), Y - y(), X, Y, W, H);
 }
 
 
@@ -459,7 +526,8 @@ int Viewport::handle(int event)
   case FL_LEAVE:
     window()->cursor(FL_CURSOR_DEFAULT);
     // We want a last move event to help trigger edge stuff
-    handlePointerEvent({Fl::event_x() - x(), Fl::event_y() - y()}, 0);
+    handlePointerEvent(toFramebuffer({Fl::event_x() - x(),
+                                      Fl::event_y() - y()}), 0);
     return 1;
 
   case FL_PUSH:
@@ -502,11 +570,13 @@ int Viewport::handle(int event)
 
       // A quick press of the wheel "button", followed by a immediate
       // release below
-      handlePointerEvent({Fl::event_x() - x(), Fl::event_y() - y()},
+      handlePointerEvent(toFramebuffer({Fl::event_x() - x(),
+                                        Fl::event_y() - y()}),
                          buttonMask | wheelMask);
     } 
 
-    handlePointerEvent({Fl::event_x() - x(), Fl::event_y() - y()}, buttonMask);
+    handlePointerEvent(toFramebuffer({Fl::event_x() - x(),
+                                      Fl::event_y() - y()}), buttonMask);
     return 1;
 
   case FL_FOCUS:
@@ -938,7 +1008,10 @@ void Viewport::initContextMenu()
                 0, nullptr, (void*)ID_MINIMIZE, 0);
   fltk_menu_add(contextMenu, C_("ContextMenu|", "Resize &window to session"),
                 0, nullptr, (void*)ID_RESIZE,
-                (window()->fullscreen_active()?FL_MENU_INACTIVE:0) |
+                (window()->fullscreen_active()?FL_MENU_INACTIVE:0));
+  fltk_menu_add(contextMenu, C_("ContextMenu|", "&Scale session to window"),
+                0, nullptr, (void*)ID_SCALE,
+                FL_MENU_TOGGLE | (scaleToWindow?FL_MENU_VALUE:0) |
                 FL_MENU_DIVIDER);
 
   fltk_menu_add(contextMenu, C_("ContextMenu|", "&Ctrl"),
@@ -1015,7 +1088,11 @@ void Viewport::popupContextMenu()
   case ID_RESIZE:
     if (window()->fullscreen_active())
       break;
-    window()->size(w(), h());
+    window()->size(frameBuffer->width(), frameBuffer->height());
+    break;
+  case ID_SCALE:
+    scaleToWindow.setParam(!scaleToWindow);
+    ((DesktopWindow*)window())->updateScaling();
     break;
   case ID_CTRL:
     if (m->value())

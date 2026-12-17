@@ -22,6 +22,7 @@
 
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <new>
 #include <stdexcept>
@@ -60,6 +61,49 @@ void Surface::draw(Surface* dst, int src_x, int src_y,
 {
   XRenderComposite(fl_display, PictOpSrc, picture, None, dst->picture,
                    src_x, src_y, 0, 0, dst_x, dst_y, dst_w, dst_h);
+}
+
+static void set_scaling(Picture picture, double scale_x, double scale_y)
+{
+  XTransform transform;
+  XRenderPictureAttributes rep;
+  bool scaled;
+
+  scaled = (scale_x != 1.0) || (scale_y != 1.0);
+
+  memset(&transform, 0, sizeof(transform));
+  transform.matrix[0][0] = XDoubleToFixed(scale_x);
+  transform.matrix[1][1] = XDoubleToFixed(scale_y);
+  transform.matrix[2][2] = XDoubleToFixed(1.0);
+  XRenderSetPictureTransform(fl_display, picture, &transform);
+
+  XRenderSetPictureFilter(fl_display, picture,
+                          scaled ? FilterBilinear : FilterNearest,
+                          nullptr, 0);
+
+  // Avoid blending with the void outside the edges
+  rep.repeat = scaled ? RepeatPad : RepeatNone;
+  XRenderChangePicture(fl_display, picture, CPRepeat, &rep);
+}
+
+void Surface::drawScaled(int scaled_w, int scaled_h,
+                         int src_x, int src_y, int dst_x, int dst_y,
+                         int dst_w, int dst_h)
+{
+  set_scaling(picture, (double)width() / scaled_w,
+              (double)height() / scaled_h);
+  draw(src_x, src_y, dst_x, dst_y, dst_w, dst_h);
+  set_scaling(picture, 1.0, 1.0);
+}
+
+void Surface::drawScaled(Surface* dst, int scaled_w, int scaled_h,
+                         int src_x, int src_y, int dst_x, int dst_y,
+                         int dst_w, int dst_h)
+{
+  set_scaling(picture, (double)width() / scaled_w,
+              (double)height() / scaled_h);
+  draw(dst, src_x, src_y, dst_x, dst_y, dst_w, dst_h);
+  set_scaling(picture, 1.0, 1.0);
 }
 
 static Picture alpha_mask(int a)

@@ -46,6 +46,19 @@ public:
   // Flush updates to screen
   void updateWindow();
 
+  // Resize the framebuffer, but retain the contents. The size of the
+  // widget is independent of this, and the framebuffer will be scaled
+  // if they differ.
+  void resizeFramebuffer(int w, int h);
+
+  int framebufferWidth() const;
+  int framebufferHeight() const;
+
+  // Convert between coordinates relative to this widget, and
+  // coordinates in the (possibly scaled) framebuffer
+  core::Point toFramebuffer(const core::Point& pos) const;
+  core::Point fromFramebuffer(const core::Point& pos) const;
+
   // New image for the locally rendered cursor
   void setCursor();
 
@@ -63,8 +76,6 @@ public:
 
   void draw() override;
 
-  void resize(int x, int y, int w, int h) override;
-
   int handle(int event) override;
 
 protected:
@@ -73,6 +84,8 @@ protected:
 
 private:
   bool hasFocus();
+
+  bool isScaled() const;
 
   // Show the currently set (or system) cursor
   void showCursor();

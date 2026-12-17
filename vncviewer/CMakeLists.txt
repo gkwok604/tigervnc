@@ -81,6 +81,8 @@ if(GNUTLS_FOUND)
 endif()
 
 if(WIN32)
+  target_include_directories(vncviewer SYSTEM PRIVATE ${PIXMAN_INCLUDE_DIRS})
+  target_link_libraries(vncviewer PRIVATE ${PIXMAN_LIBRARIES})
   target_link_libraries(vncviewer PRIVATE msimg32 winmm)
 elseif(APPLE)
   target_link_libraries(vncviewer PRIVATE "-framework Cocoa")
