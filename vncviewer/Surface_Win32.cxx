@@ -22,7 +22,13 @@
 
 #include <assert.h>
 
+#include <stdint.h>
+
+#include <algorithm>
 #include <stdexcept>
+#include <system_error>
+#include <thread>
+#include <vector>
 
 #include <pixman.h>
 
@@ -100,6 +106,124 @@ void Surface::draw(Surface* dst, int src_x, int src_y,
   DeleteDC(dstdc);
 }
 
+// Which source pixels a scaled pixel covers, in 1/256ths of a pixel
+static void source_span(int pos, int size, int scaled_size,
+                        int* start, int* end)
+{
+  *start = (int64_t)pos * size * 256 / scaled_size;
+  *end = (int64_t)(pos + 1) * size * 256 / scaled_size;
+  // Can only happen when something is also scaled up
+  if (*end <= *start)
+    *end = *start + 1;
+}
+
+static inline int span_weight(int pixel, int start, int end)
+{
+  return std::min(end, (pixel + 1) * 256) - std::max(start, pixel * 256);
+}
+
+// Scales down by averaging all source pixels that each scaled pixel
+// covers. Each pixel is computed purely from its absolute position, so
+// the result is the same no matter how the updates are divided.
+static void shrink(const uint8_t* src, int src_w, int src_h,
+                   uint8_t* dst, int dst_stride,
+                   int scaled_w, int scaled_h,
+                   int x, int y, int w, int h)
+{
+  int first, last, dummy;
+
+  source_span(x, src_w, scaled_w, &first, &dummy);
+  source_span(x + w - 1, src_w, scaled_w, &dummy, &last);
+  first = first / 256;
+  last = (last + 255) / 256;
+
+  const int count = (last - first) * 4;
+  std::vector<uint32_t> sums(count);
+
+  std::vector<int> spans(w * 2);
+  for (int dx = 0; dx < w; dx++)
+    source_span(x + dx, src_w, scaled_w, &spans[dx * 2], &spans[dx * 2 + 1]);
+
+  for (int dy = 0; dy < h; dy++) {
+    int start_y, end_y;
+    uint32_t* acc = sums.data();
+    uint8_t* out = dst + (size_t)dy * dst_stride;
+
+    source_span(y + dy, src_h, scaled_h, &start_y, &end_y);
+
+    // This cannot overflow as the weights add up to at most
+    // 256 * 16384, which is the largest framebuffer we support
+    std::fill(sums.begin(), sums.end(), 0);
+    for (int sy = start_y / 256; sy * 256 < end_y; sy++) {
+      const uint8_t* in = src + ((size_t)sy * src_w + first) * 4;
+      // 16 bits is always enough for this product, and much faster
+      const uint16_t weight = span_weight(sy, start_y, end_y);
+      for (int i = 0; i < count; i++)
+        acc[i] += (uint16_t)(in[i] * weight);
+    }
+
+    for (int dx = 0; dx < w; dx++) {
+      const int start_x = spans[dx * 2];
+      const int end_x = spans[dx * 2 + 1];
+      const double scale = 1.0 / ((double)(end_x - start_x) *
+                                  (end_y - start_y));
+      uint64_t b, g, r;
+
+      b = g = r = 0;
+      for (int sx = start_x / 256; sx * 256 < end_x; sx++) {
+        const uint32_t* in = &acc[(sx - first) * 4];
+        const uint64_t weight = span_weight(sx, start_x, end_x);
+        b += in[0] * weight;
+        g += in[1] * weight;
+        r += in[2] * weight;
+      }
+
+      *out++ = (int)((int64_t)b * scale + 0.5);
+      *out++ = (int)((int64_t)g * scale + 0.5);
+      *out++ = (int)((int64_t)r * scale + 0.5);
+      *out++ = 0;
+    }
+  }
+}
+
+// Same as above, but divides large areas between multiple CPU cores
+static void shrink_threaded(const uint8_t* src, int src_w, int src_h,
+                            uint8_t* dst, int dst_stride,
+                            int scaled_w, int scaled_h,
+                            int x, int y, int w, int h)
+{
+  std::vector<std::thread> threads;
+  double pixels;
+  int parts, done;
+
+  pixels = (double)w * src_w / scaled_w * h * src_h / scaled_h;
+  parts = std::min(4, (int)std::thread::hardware_concurrency());
+  parts = std::min(parts, (int)std::min(pixels / 500000, 4.0));
+  parts = std::max(1, std::min(parts, h));
+
+  threads.reserve(parts);
+
+  done = 0;
+  for (int i = 1; i < parts; i++) {
+    const int next = h * i / parts;
+    try {
+      threads.emplace_back(shrink, src, src_w, src_h,
+                           dst + (size_t)done * dst_stride, dst_stride,
+                           scaled_w, scaled_h, x, y + done, w, next - done);
+    } catch (std::system_error&) {
+      // Out of threads, so do the rest ourselves
+      break;
+    }
+    done = next;
+  }
+
+  shrink(src, src_w, src_h, dst + (size_t)done * dst_stride, dst_stride,
+         scaled_w, scaled_h, x, y + done, w, h - done);
+
+  for (std::thread& thread : threads)
+    thread.join();
+}
+
 void Surface::drawScaled(int scaled_w, int scaled_h,
                          int src_x, int src_y, int dst_x, int dst_y,
                          int dst_w, int dst_h)
@@ -128,6 +252,18 @@ void Surface::drawScaled(Surface* dst, int scaled_w, int scaled_h,
   // Make sure GDI isn't still working on the bitmaps
   GdiFlush();
 
+  // Bilinear only considers 2x2 pixels, so we need something else to
+  // avoid losing details once we shrink things more than that. Pixman
+  // can do this as well, but is far too slow at it.
+  if ((width() > scaled_w * 2) || (height() > scaled_h * 2)) {
+    shrink_threaded((const uint8_t*)data, width(), height(),
+                    (uint8_t*)(dst->data +
+                               (size_t)dst_y * dst->width() + dst_x),
+                    dst->width() * 4, scaled_w, scaled_h,
+                    src_x, src_y, dst_w, dst_h);
+    return;
+  }
+
   srcimg = pixman_image_create_bits(PIXMAN_x8r8g8b8, width(), height(),
                                     (uint32_t*)data, width() * 4);
   if (srcimg == nullptr)
@@ -146,24 +282,6 @@ void Surface::drawScaled(Surface* dst, int scaled_w, int scaled_h,
   pixman_image_set_repeat(srcimg, PIXMAN_REPEAT_PAD);
 
   pixman_image_set_filter(srcimg, PIXMAN_FILTER_BILINEAR, nullptr, 0);
-
-  // Bilinear only considers 2x2 pixels, so we need something slower to
-  // avoid losing details once we shrink things more than that
-  if ((scale_x > pixman_int_to_fixed(2)) ||
-      (scale_y > pixman_int_to_fixed(2))) {
-    pixman_fixed_t *params;
-    int n_params;
-
-    params = pixman_filter_create_separable_convolution(
-      &n_params, scale_x, scale_y,
-      PIXMAN_KERNEL_BOX, PIXMAN_KERNEL_BOX,
-      PIXMAN_KERNEL_BOX, PIXMAN_KERNEL_BOX, 4, 4);
-    if (params != nullptr) {
-      pixman_image_set_filter(srcimg, PIXMAN_FILTER_SEPARABLE_CONVOLUTION,
-                              params, n_params);
-      free(params);
-    }
-  }
 
   pixman_image_composite32(PIXMAN_OP_SRC, srcimg, nullptr, dstimg,
                            src_x, src_y, 0, 0, dst_x, dst_y,

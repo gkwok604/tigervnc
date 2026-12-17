@@ -169,6 +169,12 @@ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_)
   }
   if ((w > sw) || (h > sh)) {
     vlog.info(_("Reducing window size to fit on current monitor"));
+    if (scaling && (strcmp(geometry, "") == 0)) {
+      // Everything will be scaled down, so keep the proportions
+      double scale = std::min((double)sw / w, (double)sh / h);
+      w = std::max(1, (int)(w * scale));
+      h = std::max(1, (int)(h * scale));
+    }
     if (w > sw)
       w = sw;
     if (h > sh)
@@ -430,7 +436,7 @@ void DesktopWindow::setCursorPos(const core::Point& remotePos)
     return;
   }
 
-  pos = viewport->fromFramebuffer(remotePos);
+  pos = viewport->warpPointer(remotePos);
 
 #if defined(WIN32)
   SetCursorPos(pos.x + x_root() + viewport->x(),

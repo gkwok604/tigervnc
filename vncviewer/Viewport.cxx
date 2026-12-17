@@ -96,7 +96,7 @@ static const int FAKE_KEY_CODE = 0xffff;
 
 Viewport::Viewport(int w, int h, CConn* cc_)
   : Fl_Widget(0, 0, w, h), cc(cc_), frameBuffer(nullptr),
-    lastPointerPos(0, 0), lastButtonMask(0),
+    lastPointerPos(0, 0), lastButtonMask(0), pointerWarped(false),
     keyboard(nullptr), shortcutBypass(false), shortcutActive(false),
     firstLEDState(true), pendingClientClipboard(false),
     menuCtrlKey(false), menuAltKey(false), cursor(nullptr),
@@ -217,6 +217,8 @@ void Viewport::resizeFramebuffer(int new_w, int new_h)
   frameBuffer = new PlatformPixelBuffer(new_w, new_h);
   assert(frameBuffer);
   cc->setFramebuffer(frameBuffer);
+
+  pointerWarped = false;
 }
 
 
@@ -250,15 +252,35 @@ static int scaleCoord(int pos, int from, int to)
 
 core::Point Viewport::toFramebuffer(const core::Point& pos) const
 {
+  // The conversion isn't reversible when scaled down, so make sure we
+  // don't report back a slightly different position than what the server
+  // just gave us. Otherwise applications that continuously recenter the
+  // pointer will see it drift.
+  if (pointerWarped && (pos == warpLocalPos))
+    return warpRemotePos;
+
   return {scaleCoord(pos.x, w(), frameBuffer->width()),
           scaleCoord(pos.y, h(), frameBuffer->height())};
 }
 
 
-core::Point Viewport::fromFramebuffer(const core::Point& pos) const
+core::Point Viewport::warpPointer(const core::Point& pos)
 {
-  return {scaleCoord(pos.x, frameBuffer->width(), w()),
-          scaleCoord(pos.y, frameBuffer->height(), h())};
+  warpRemotePos = pos;
+  warpLocalPos = {scaleCoord(pos.x, frameBuffer->width(), w()),
+                  scaleCoord(pos.y, frameBuffer->height(), h())};
+  pointerWarped = true;
+
+  return warpLocalPos;
+}
+
+
+void Viewport::resize(int x, int y, int w, int h)
+{
+  if ((w != this->w()) || (h != this->h()))
+    pointerWarped = false;
+
+  Fl_Widget::resize(x, y, w, h);
 }
 
 static const char * dotcursor_xpm[] = {

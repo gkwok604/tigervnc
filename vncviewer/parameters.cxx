@@ -195,7 +195,7 @@ core::BoolParameter
   scaleToWindow("ScaleToWindow",
                 _("Scale the remote session to fit the local window, "
                   "instead of resizing it on the server"),
-                false);
+                true);
 
 core::BoolParameter
   viewOnly("ViewOnly",

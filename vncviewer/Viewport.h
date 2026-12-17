@@ -54,10 +54,9 @@ public:
   int framebufferWidth() const;
   int framebufferHeight() const;
 
-  // Convert between coordinates relative to this widget, and
-  // coordinates in the (possibly scaled) framebuffer
-  core::Point toFramebuffer(const core::Point& pos) const;
-  core::Point fromFramebuffer(const core::Point& pos) const;
+  // Get the position, relative to this widget, that the local pointer
+  // should be moved to in order to match the given framebuffer position
+  core::Point warpPointer(const core::Point& pos);
 
   // New image for the locally rendered cursor
   void setCursor();
@@ -76,6 +75,8 @@ public:
 
   void draw() override;
 
+  void resize(int x, int y, int w, int h) override;
+
   int handle(int event) override;
 
 protected:
@@ -86,6 +87,10 @@ private:
   bool hasFocus();
 
   bool isScaled() const;
+
+  // Convert from coordinates relative to this widget, to coordinates in
+  // the (possibly scaled) framebuffer
+  core::Point toFramebuffer(const core::Point& pos) const;
 
   // Show the currently set (or system) cursor
   void showCursor();
@@ -122,6 +127,9 @@ private:
 
   core::Point lastPointerPos;
   uint16_t lastButtonMask;
+
+  bool pointerWarped;
+  core::Point warpLocalPos, warpRemotePos;
 
   Keyboard* keyboard;
   ShortcutHandler shortcutHandler;
