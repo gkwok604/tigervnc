@@ -1,8 +1,9 @@
 About this fork
 ===============
 
-This is an unofficial fork of `TigerVNC <https://github.com/TigerVNC/tigervnc>`_.
 **The sole purpose of this fork is to add client-side scaling to the viewer.**
+
+This is an unofficial fork of `TigerVNC <https://github.com/TigerVNC/tigervnc>`_.
 
 The remote desktop is scaled to fit the local window, keeping its aspect ratio,
 instead of needing scroll bars or having to change the resolution on the server.
